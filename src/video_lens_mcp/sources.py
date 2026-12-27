@@ -156,16 +156,24 @@ def read_url(ydl: yt_dlp.YoutubeDL, url: str, headers: dict | None = None) -> by
         return response.read()
 
 
-def fetch_subtitles(ydl: yt_dlp.YoutubeDL, info: dict) -> tuple[str, list[Segment]] | None:
-    """Prefer manual subtitles in the original language, then automatic ones; machine translations are not used."""
+def fetch_subtitles(ydl: yt_dlp.YoutubeDL, info: dict, use_automatic: bool) -> tuple[str, list[Segment]] | None:
+    """Prefer manual subtitles in the original language, then automatic ones if allowed; translations are not used."""
     manual = {key: value for key, value in (info.get('subtitles') or {}).items() if key not in IGNORED_SUBTITLES}
     automatic = info.get('automatic_captions') or {}
-    track = _pick_language(manual, info.get('language'))
+    automatic_original = next((key for key in automatic if key.endswith('-orig')), None)
+    original = info.get('language') or automatic_original
+    if original:
+        track = _find_language(manual, [original.split('-')[0]])
+    else:
+        # Nothing tells the original language, so take the likeliest manual track.
+        track = _find_language(manual, ['zh', 'ai-zh', 'en']) or next(iter(manual), None)
     tracks = manual
     if track is None:
-        track = next((key for key in automatic if key.endswith('-orig')), None)
-        tracks = automatic
+        track, tracks = automatic_original, automatic
     if track is None:
+        return None
+    # Bilibili lists its automatic subtitles among the manual ones, as 'ai-zh' and the like.
+    if not use_automatic and (tracks is automatic or track.startswith('ai-')):
         return None
     formats = {item['ext']: item for item in tracks[track]}
     for extension, parse in (('json3', parse_json3), ('srt', parse_srt)):
@@ -177,13 +185,12 @@ def fetch_subtitles(ydl: yt_dlp.YoutubeDL, info: dict) -> tuple[str, list[Segmen
     return None
 
 
-def _pick_language(tracks: dict, original: str | None) -> str | None:
-    wanted = [original.split('-')[0]] if original else []
-    for language in [*wanted, 'zh', 'ai-zh', 'en']:
+def _find_language(tracks: dict, languages: list[str]) -> str | None:
+    for language in languages:
         for key in tracks:
             if key == language or key.startswith(f'{language}-'):
                 return key
-    return next(iter(tracks), None)
+    return None
 
 
 def parse_json3(text: str) -> list[Segment]:

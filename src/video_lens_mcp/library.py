@@ -120,15 +120,17 @@ class Library:
     def _prepare_local(self, source: Source, directory: Path, job: Job) -> Video:
         path = Path(source.location)
         duration, has_audio = video_info(path)
-        origin, language, segments = self._transcribe(path, job) if has_audio else ('none', None, [])
+        origin, language, segments = self._transcribe(path, path.stem, job) if has_audio else ('none', None, [])
         return Video(source, duration, str(path), {'title': path.stem}, [], origin, language, segments,
                      self._visuals(path, duration, job))
 
     def _prepare_online(self, source: Source, directory: Path, job: Job) -> Video:
         job.stage = 'Reading video details and subtitles'
-        with open_ydl() as ydl:
+        with open_ydl(writesubtitles=True) as ydl:
             info = fetch_info(ydl, source)
-            subtitles = fetch_subtitles(ydl, info)
+            # Automatic subtitles often misspell names. The GPU service does better because it is given the title and tags,
+            # but the small model used locally by default does not.
+            subtitles = fetch_subtitles(ydl, info, use_automatic=not config.WHISPER_URL)
         job.stage = 'Downloading video'
         media = download(source, directory, 'video')
         duration, _ = video_info(media)
@@ -139,18 +141,19 @@ class Library:
         else:
             job.stage = 'Downloading audio'
             audio = download(source, directory, 'audio')
-            origin, language, segments = self._transcribe(audio, job)
+            hint = ' '.join([info['title'], *(info.get('tags') or [])])
+            origin, language, segments = self._transcribe(audio, hint, job)
             audio.unlink()
         return Video(source, duration, media.name, {key: info.get(key) for key in DETAILS},
                      [{'start': item['start_time'], 'title': item['title']} for item in info.get('chapters') or []],
                      origin, language, segments, self._visuals(media, duration, job))
 
     @staticmethod
-    def _transcribe(path: Path, job: Job) -> tuple[str, str, list[Segment]]:
+    def _transcribe(path: Path, hint: str, job: Job) -> tuple[str, str, list[Segment]]:
         def report(stage: str):
             job.stage = stage
 
-        language, segments = transcribe(path, report)
+        language, segments = transcribe(path, hint, report)
         return 'whisper' if segments else 'none', language, segments
 
     @staticmethod

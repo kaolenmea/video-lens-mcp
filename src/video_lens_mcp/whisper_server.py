@@ -21,7 +21,7 @@ from starlette.requests import Request
 from starlette.responses import JSONResponse
 from starlette.routing import Route
 
-from .transcribe import VOICE_FILTER
+from .transcribe import VOICE_FILTER, split_at_pauses
 
 logger = logging.getLogger(__name__)
 
@@ -40,7 +40,7 @@ class ModelHolder:
     def loaded(self) -> bool:
         return self._model is not None
 
-    def transcribe(self, path: str, language: str | None) -> dict:
+    def transcribe(self, path: str, language: str | None, prompt: str | None) -> dict:
         with self._lock:
             if self._model is None:
                 started = time.monotonic()
@@ -49,10 +49,12 @@ class ModelHolder:
             started = time.monotonic()
             try:
                 # large-v3 tends to get stuck repeating itself when given previous text, so treat each window independently.
+                # The prompt is passed as hotwords because initial_prompt would then only affect the first window.
                 items, info = self._model.transcribe(
-                    path, language=language, condition_on_previous_text=False, **VOICE_FILTER)
-                segments = [{'id': index, 'start': item.start, 'end': item.end, 'text': item.text.strip()}
-                            for index, item in enumerate(items)]
+                    path, language=language, hotwords=prompt, word_timestamps=True, condition_on_previous_text=False,
+                    **VOICE_FILTER)
+                segments = [{'id': index, 'start': piece.start, 'end': piece.end, 'text': piece.text}
+                            for index, piece in enumerate(piece for item in items for piece in split_at_pauses(item))]
             finally:
                 self._last_used = time.monotonic()
             logger.info('Transcribed %.0f s of audio in %.1f s', info.duration, time.monotonic() - started)
@@ -83,7 +85,8 @@ def create_app(holder: ModelHolder, model_name: str, check_seconds: float = 15) 
                 with path.open('wb') as file:
                     while chunk := await upload.read(1024 * 1024):
                         file.write(chunk)
-                return JSONResponse(await run_in_threadpool(holder.transcribe, str(path), form.get('language')))
+                return JSONResponse(await run_in_threadpool(
+                    holder.transcribe, str(path), form.get('language'), form.get('prompt')))
 
     async def health(request: Request) -> JSONResponse:
         return JSONResponse({'model': model_name, 'loaded': holder.loaded})

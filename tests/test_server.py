@@ -7,6 +7,7 @@ import time
 import pytest
 from conftest import color
 from mcp import Client
+from yt_dlp.extractor.bilibili import BiliBiliIE
 
 from video_lens_mcp import config
 from video_lens_mcp import library as library_module
@@ -14,7 +15,7 @@ from video_lens_mcp.frames import Visual
 from video_lens_mcp.library import Video
 from video_lens_mcp.reading import MAX_PAGE_CHARS, search_transcript, timeline_page
 from video_lens_mcp.server import mcp
-from video_lens_mcp.sources import Segment, Source
+from video_lens_mcp.sources import Segment, Source, fetch_subtitles
 
 URL = 'https://www.youtube.com/watch?v=aircAruvnKk'
 
@@ -49,7 +50,7 @@ def online(monkeypatch, make_video):
     monkeypatch.setattr(library_module, 'fetch_info', lambda ydl, source: {
         'title': 'Test video', 'description': 'd' * 2000, 'formats': [{'acodec': 'aac'}],
         'chapters': [{'start_time': 6, 'title': 'Chapter two'}]})
-    monkeypatch.setattr(library_module, 'fetch_subtitles', lambda ydl, info: (
+    monkeypatch.setattr(library_module, 'fetch_subtitles', lambda ydl, info, use_automatic: (
         'en', [Segment(1, 2, 'This is red'), Segment(7, 8, 'This is blue')]))
     monkeypatch.setattr(library_module, 'download', download)
 
@@ -67,6 +68,42 @@ def test_read_a_video_from_open_to_timeline(online):
     assert match['time'] == '00:07'
     frames = call('get_frames', video_id=video['video_id'], times=['2', '00:08']).content
     assert [item.type for item in frames] == ['text', 'image', 'text', 'image']
+
+
+@pytest.mark.parametrize('whisper_url, expected', [
+    (None, ('platform subtitles', 'ai-zh')), ('http://gpu:8010', ('automatic transcription', 'zh'))])
+def test_automatic_bilibili_subtitles_are_used_unless_a_gpu_service_is_set(online, monkeypatch, whisper_url, expected):
+    """yt-dlp leaves out Bilibili subtitles unless asked for them, so this goes through its real extractor."""
+    subtitles = {'ai-zh': [{'ext': 'srt', 'data': '1\n00:00:01,000 --> 00:00:02,000\nHello\n'}]}
+    monkeypatch.setattr(BiliBiliIE, '_get_subtitles', lambda self, video_id, cid: subtitles)
+    monkeypatch.setattr(library_module, 'fetch_info', lambda ydl, source: {
+        'title': 'Test video', 'formats': [{'acodec': 'aac'}],
+        'subtitles': ydl.get_info_extractor('BiliBili').extract_subtitles('BV1mDSJzCE8c', 1)})
+    monkeypatch.setattr(library_module, 'fetch_subtitles', fetch_subtitles)
+    monkeypatch.setattr(config, 'WHISPER_URL', whisper_url)
+    monkeypatch.setattr(library_module, 'transcribe', lambda *args: ('zh', [Segment(1, 2, 'Transcribed')]))
+    video = data(call('open_video', source='https://www.bilibili.com/video/BV1mDSJzCE8c'))
+    assert (video['transcript']['origin'], video['transcript']['language']) == expected
+
+
+def test_transcription_is_given_the_names_in_the_title_and_tags(online, monkeypatch, make_video):
+    hints = []
+    monkeypatch.setattr(library_module, 'fetch_info', lambda ydl, source: {
+        'title': 'Lovelace explained', 'tags': ['Babbage', 'history'], 'formats': [{'acodec': 'aac'}]})
+    monkeypatch.setattr(library_module, 'fetch_subtitles', lambda ydl, info, use_automatic: None)
+    monkeypatch.setattr(library_module, 'transcribe', lambda path, hint, report: hints.append(hint) or ('en', []))
+    data(call('open_video', source=URL))
+    monkeypatch.setattr(library_module, 'video_info', lambda path: (5, True))
+    data(call('open_video', source=str(make_video([(5, color('red'))], 'Turing talk.mp4'))))
+    assert hints == ['Lovelace explained Babbage history', 'Turing talk']
+
+
+def test_burst_continues_from_the_returned_start(online):
+    video_id = data(call('open_video', source=URL))['video_id']
+    image, following = call('get_burst', video_id=video_id, start='1', end='00:10').content
+    assert image.type == 'image' and following.text == 'Next: start="00:08.20"'
+    image, following = call('get_burst', video_id=video_id, start='00:08.20', end='00:10').content
+    assert image.type == 'image' and following.text == 'End of the selected range'
 
 
 def test_timeline_continues_from_the_returned_start(online):
@@ -161,3 +198,18 @@ def test_search_ranks_by_number_of_keywords_and_ignores_case():
     matches = search_transcript(video, 'PYTHON decorators')
     assert [(item['time'], item['image_time']) for item in matches] == [('00:04', '00:05'), ('00:00', '00:02')]
     assert matches[0]['context'] == ['[00:02] other', '[00:04] python decorators']
+
+
+def search(texts, query):
+    segments = [Segment(index, index + 1, text) for index, text in enumerate(texts)]
+    return [item['time'] for item in search_transcript(make(segments, [Visual(0, len(texts), 0)]), query)]
+
+
+def test_search_finds_words_split_between_segments():
+    assert search(['先看一下显存', '占用的情况', '其他'], '显存占用') == ['00:00']
+    assert search(['turn on the', 'rapist'], 'therapist') == []  # languages with spaces do not split words
+
+
+def test_search_combines_keywords_from_neighbouring_segments():
+    texts = ['learning is fun', 'x', 'x', 'the learning', 'rate is high', 'x']
+    assert search(texts, 'learning rate') == ['00:03', '00:00']

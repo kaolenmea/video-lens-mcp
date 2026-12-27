@@ -58,13 +58,29 @@ def srt(text):
 
 @pytest.mark.parametrize('info, expected', [
     ({'language': 'en', 'subtitles': {'ar': srt('ar'), 'zh': srt('zh'), 'en-US': srt('en')}}, ('en-US', 'en')),
+    ({'language': 'ja', 'subtitles': {'en': srt('translation'), 'zh': srt('translation')},
+      'automatic_captions': {'ja-orig': srt('original')}}, ('ja', 'original')),
+    ({'subtitles': {'es': srt('translation')}, 'automatic_captions': {'en-orig': srt('original')}}, ('en', 'original')),
+    ({'language': 'ja', 'subtitles': {'en': srt('translation')}}, None),
+    ({'subtitles': {'fr': srt('only one')}}, ('fr', 'only one')),
     ({'subtitles': {'danmaku': srt('danmaku'), 'ai-zh': srt('subtitle')}}, ('ai-zh', 'subtitle')),
     ({'automatic_captions': {'zh': srt('machine translation'), 'en-orig': srt('original')}}, ('en', 'original')),
     ({'automatic_captions': {'zh': srt('machine translation')}}, None),
     ({'subtitles': {'danmaku': srt('danmaku')}}, None),
 ])
 def test_original_language_is_preferred_over_translations(info, expected):
-    result = fetch_subtitles(None, info)
+    result = fetch_subtitles(None, info, use_automatic=True)
+    assert (result and (result[0], result[1][0].text)) == expected
+
+
+@pytest.mark.parametrize('info, expected', [
+    ({'subtitles': {'ai-zh': srt('automatic'), 'zh-CN': srt('manual')}}, ('zh-CN', 'manual')),
+    ({'subtitles': {'ai-zh': srt('automatic'), 'en': srt('translation')}}, None),
+    ({'language': 'en', 'subtitles': {'en': srt('manual')}, 'automatic_captions': {'en-orig': srt('automatic')}}, ('en', 'manual')),
+    ({'automatic_captions': {'en-orig': srt('automatic')}}, None),
+])
+def test_automatic_subtitles_can_be_left_out(info, expected):
+    result = fetch_subtitles(None, info, use_automatic=False)
     assert (result and (result[0], result[1][0].text)) == expected
 
 

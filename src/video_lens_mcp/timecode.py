@@ -9,6 +9,12 @@ def format_time(seconds: float) -> str:
     return f'{hour}:{minute:02d}:{second:02d}' if hour else f'{minute:02d}:{second:02d}'
 
 
+def format_precise_time(seconds: float) -> str:
+    """Like format_time, but with hundredths of a second."""
+    whole, hundredths = divmod(round(seconds * 100), 100)
+    return f'{format_time(whole)}.{hundredths:02d}'
+
+
 def parse_time(value: str) -> float:
     """Parse seconds, mm:ss or hh:mm:ss."""
     try:

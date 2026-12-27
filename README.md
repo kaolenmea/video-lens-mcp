@@ -14,6 +14,7 @@ It supports YouTube, Bilibili and local video files. It runs on your own machine
 | `read_timeline` | Read frames and speech in order, optionally for a time range, with automatic paging |
 | `search_video` | Find keywords in the speech and return timestamps with context |
 | `get_frames` | Get large frames at given times, to read text, code and charts |
+| `get_burst` | Get closely spaced frames of a few seconds in one grid image, to follow fast action such as game combos or sports |
 | `get_comments` | Read top comments and replies, with pinned and creator comments marked, optionally filtered by keyword |
 
 ## Install
@@ -68,15 +69,16 @@ Then set `VIDEO_LENS_WHISPER_URL=http://<address-of-that-computer>:8010` on the 
 
 - The service has no authentication. Use a firewall to open the port only to the computer running the MCP server.
 - The model is loaded on demand and its VRAM is released after 10 idle minutes. Change this with `--idle-minutes`.
-- When that computer is off, videos without subtitles fail with an error. There is no automatic fallback to local transcription.
+- After updating the MCP server, update and restart this service too. An older version still works but ignores the spelling hints.
+- When that computer is off, videos without manual subtitles fail with an error. There is no automatic fallback to local transcription.
 - If the service exits as soon as it starts transcribing (exit code `C000001D`), check whether `bcdedit /enum "{current}"` lists `xsaveremovefeature`. It can turn off AVX-512, which the CUDA libraries may still try to use.
 - The API is compatible with OpenAI's `/v1/audio/transcriptions` (`verbose_json` only), so other programs can use it too.
 
 ## Notes
 
-- Platform subtitles in the original language are used when available; machine-translated subtitles are not. Otherwise the speech is transcribed with Whisper, which downloads the model on first use (`small` is about 480 MB).
+- Manual subtitles in the original language come first; translated subtitles are not used. If there are only automatic subtitles, they are used unless `VIDEO_LENS_WHISPER_URL` is set, because the GPU service spells names better. Otherwise the speech is transcribed with Whisper, using the title and tags as a spelling hint for names. Whisper downloads the model on first use (`small` is about 480 MB).
 - Videos are downloaded at up to 720p and removed after 7 days without use.
-- The picture is sampled once per second. Anything shown for less than a second may be missed; use `get_frames` to look at a specific time.
+- The picture is sampled once per second and the timeline keeps about 6 images per minute, so fast action is mostly left out; use `get_burst` to look at it closely.
 - `search_video` searches speech only, not text in the picture.
 - Only process content you have the right to access, and follow each platform's terms.
 

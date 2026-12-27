@@ -1,5 +1,6 @@
 """MCP tool definitions."""
 import logging
+import math
 import os
 import sys
 from typing import Annotated
@@ -11,14 +12,15 @@ from pydantic import Field
 
 from .comments import read_comments
 from .errors import VideoLensError
-from .frames import extract_frames
+from .frames import contact_sheet, extract_frames
 from .library import Library, Video
 from .reading import search_transcript, timeline_page
 from .sources import resolve_source
-from .timecode import format_time, parse_time
+from .timecode import format_precise_time, format_time, parse_time
 
 TIMELINE_IMAGE_SIDE = 768
 DETAIL_IMAGE_SIDE = 1568
+BURST_FRAMES = 24
 DESCRIPTION_CHARS = 1500
 
 READ_ONLY = ToolAnnotations(read_only_hint=True)
@@ -35,6 +37,8 @@ mcp = MCPServer(
         'with read_timeline: each image is a stretch where the picture barely changes, followed by what was said during it. '
         'For long videos, check the chapters or use search_video to find the relevant parts instead of reading '
         'from start to end. When text, code or charts in an image are too small to read, get a large image with get_frames. '
+        'The timeline keeps only a few images per minute, so for fast action such as game combos, sports or gestures, '
+        'find the moment first and then look at it closely with get_burst. '
         'Comments often contain corrections, additions and hands-on feedback: use get_comments when judging the content '
         'or when the user cares how it was received. '
         'Cite timestamps in your answer and make clear whether something comes from the picture, the speech or the comments. '
@@ -146,6 +150,28 @@ def get_frames(
     for value, image in zip(seconds, extract_frames(video.path, seconds, DETAIL_IMAGE_SIDE)):
         content += [format_time(value), Image(data=image, format='jpeg')]
     return content
+
+
+@mcp.tool(annotations=READ_ONLY, structured_output=False)
+def get_burst(
+    video_id: VideoId,
+    start: Time,
+    end: Time,
+    interval: Annotated[float, Field(ge=0.1, le=2, description='Seconds between frames')] = 0.3,
+) -> list:
+    """See how something moves: closely spaced frames of a short stretch in one grid image, each labelled with its time.
+
+    Read the grid left to right, top to bottom. One call covers up to 24 frames (about 7 seconds at the default
+    interval); the end of the result gives the start value for the rest. Use get_frames to enlarge a single frame.
+    """
+    video = library.get(video_id)
+    first, last = _range(video, start, end)
+    count = math.ceil(round((last - first) / interval, 6))
+    times = [first + index * interval for index in range(min(count, BURST_FRAMES))]
+    sheet = contact_sheet(video.path, times, DETAIL_IMAGE_SIDE)
+    following = format_precise_time(first + BURST_FRAMES * interval) if count > BURST_FRAMES else None
+    return [Image(data=sheet, format='jpeg'),
+            f'Next: start="{following}"' if following else 'End of the selected range']
 
 
 @mcp.tool(annotations=READ_ONLY)

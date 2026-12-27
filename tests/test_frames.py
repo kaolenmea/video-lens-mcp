@@ -5,7 +5,7 @@ from conftest import color, slide
 from PIL import Image
 
 from video_lens_mcp.errors import VideoLensError
-from video_lens_mcp.frames import extract_frames, find_visuals, video_info
+from video_lens_mcp.frames import contact_sheet, extract_frames, find_visuals, video_info
 
 
 def pixel(data, position=(320, 180)):
@@ -55,6 +55,15 @@ def test_large_images_are_shrunk_and_time_after_end_is_an_error(make_video):
     assert Image.open(io.BytesIO(extract_frames(path, [1], 320)[0])).size == (320, 180)
     with pytest.raises(VideoLensError, match='No picture at 00:30'):
         extract_frames(path, [30], 320)
+
+
+def test_contact_sheet_shows_frames_in_reading_order(make_video):
+    path = make_video([(1, color('red')), (1, color('blue')), (1, color('lime')), (1, color('white'))])
+    data = contact_sheet(path, [0.5, 1.5, 2.5, 3.5], 640)
+    assert Image.open(io.BytesIO(data)).size == (640, 360)
+    red, blue, green, white = (pixel(data, position) for position in [(160, 100), (480, 100), (160, 280), (480, 280)])
+    assert red[0] > 200 and red[2] < 80 and blue[2] > 200 and blue[0] < 80
+    assert green[1] > 200 and green[0] < 80 and min(white) > 200
 
 
 def test_non_video_file_is_reported(tmp_path):
