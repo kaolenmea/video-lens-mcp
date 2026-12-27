@@ -1,0 +1,40 @@
+[project]
+name = "video-lens-mcp"
+version = "0.1.0"
+description = "MCP server that lets AI understand videos: a timeline of frames and speech, in-video search, and comments"
+readme = "README.md"
+license = "MIT"
+license-files = ["LICENSE"]
+requires-python = ">=3.11"
+dependencies = [
+    # 19 removed the metadata_errors argument that faster-whisper still uses
+    "av>=15,<19",
+    "faster-whisper>=1.1.1",
+    "httpx2>=2.10",
+    "mcp>=2.4,<3",
+    "numpy>=2",
+    "pillow>=11",
+    "platformdirs>=4",
+    "python-multipart>=0.0.20",
+    "starlette>=0.48",
+    "uvicorn>=0.31.1",
+    "yt-dlp[default]>=2026.7.4",
+]
+
+[project.optional-dependencies]
+# there are no Windows wheels from 12.9.3 on
+gpu = ["nvidia-cublas-cu12==12.9.2.10; sys_platform == 'win32'"]
+
+[project.scripts]
+video-lens-mcp = "video_lens_mcp.server:main"
+video-lens-whisper = "video_lens_mcp.whisper_server:main"
+
+[dependency-groups]
+dev = ["pytest>=8"]
+
+[build-system]
+requires = ["hatchling"]
+build-backend = "hatchling.build"
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
